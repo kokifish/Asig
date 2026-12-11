@@ -45,6 +45,10 @@ fn main() {
             cli::probe_zcode();
             return;
         }
+        Some("probe-workbuddy") => {
+            cli::probe_workbuddy();
+            return;
+        }
         _ => {}
     }
     let mtm = MainThreadMarker::new().expect("main 须在主线程");

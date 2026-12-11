@@ -244,7 +244,8 @@ pub struct Settings {
     /// 默认 true;旧配置缺字段 → true,保持既有默认行为。
     #[serde(default = "default_show_light")]
     pub show_light: bool,
-    /// 配置 schema 版本(留迁移口子;当前恒 1。老配置缺此字段 → 默认 1,不影响加载)。
+    /// 配置 schema 版本(留迁移口子)。老配置缺此字段 → 默认 1(= 从头逐版迁移),不影响加载;
+    /// 当前迁移到 v3(v2 补 Zcode / v3 补 WorkBuddy)。
     #[serde(default = "default_schema_version")]
     pub schema_version: u32,
 }
@@ -365,14 +366,16 @@ impl Settings {
         // 轮询间隔下限 1s:防手改成亚秒值让 tick 疯跑(打破 <1% CPU 目标)。无上限——
         // 大间隔只让响应变慢,不损 CPU;UI 预设最大 15s,用户可手改更大。
         self.poll_interval_ms = self.poll_interval_ms.max(1000);
-        // 迁移 v2:新增 Zcode。serde default 只对**缺失**的 enabled_agents 触发;老配置里
-        // 该字段已存在 → Zcode 不会自动进(chip 看不到、监控也不跑)。这里给 v1 老配置补上
-        // Zcode(用户此后可在设置里手动关);已是 v2(新装/迁移过)幂等跳过。
-        if self.schema_version < 2 {
-            if !self.enabled_agents.contains(&AgentKind::Zcode) {
-                self.enabled_agents.push(AgentKind::Zcode);
+        // 新增 agent 的配置迁移:serde default 只对**缺失**的 enabled_agents 触发;老配置里
+        // 该字段已存在 → 新 agent 不会自动进(chip 看不到、监控也不跑)。按 schema 版本逐版
+        // 补上(用户此后可在设置里手动关);已迁移过的版本幂等跳过。
+        for (version, kind) in [(2, AgentKind::Zcode), (3, AgentKind::WorkBuddy)] {
+            if self.schema_version < version {
+                if !self.enabled_agents.contains(&kind) {
+                    self.enabled_agents.push(kind);
+                }
+                self.schema_version = version;
             }
-            self.schema_version = 2;
         }
         self.enabled_agents
             .retain(|k| AgentKind::IMPLEMENTED.contains(k));
@@ -861,12 +864,12 @@ mod tests {
         // 老配置/手改写入未实现的 CodeBuddy/Trae → normalize 过滤掉,避免静默不监控。
         let mut s = Settings::default();
         s.enabled_agents = vec![AgentKind::Claude, AgentKind::CodeBuddy, AgentKind::Trae];
-        s.schema_version = 2; // 隔离 Zcode 迁移,专测 retain(未实现 kind 被滤掉)
+        s.schema_version = 3; // 隔离 Zcode/WorkBuddy 迁移,专测 retain(未实现 kind 被滤掉)
         s.normalize();
         assert_eq!(s.enabled_agents, vec![AgentKind::Claude]);
         // 全是未实现 → 空(允许全不选 = 不监控任何 agent)
         s.enabled_agents = vec![AgentKind::CodeBuddy];
-        s.schema_version = 2; // 隔离 Zcode 迁移,专测 retain(未实现 kind 被滤掉)
+        s.schema_version = 3; // 隔离 Zcode/WorkBuddy 迁移,专测 retain(未实现 kind 被滤掉)
         s.normalize();
         assert!(s.enabled_agents.is_empty());
     }
@@ -886,7 +889,7 @@ mod tests {
     #[test]
     #[allow(clippy::field_reassign_with_default)]
     fn zcode_migration_appends_for_v1_configs() {
-        // v1 老配置(三 agent,无 Zcode)→ normalize 补 Zcode + 升 v2。
+        // v1 老配置(三 agent,无 Zcode)→ normalize 补 Zcode + 升到当前版本(连带补 WorkBuddy)。
         let mut s = Settings::default();
         s.enabled_agents = vec![AgentKind::Claude, AgentKind::OpenClaw, AgentKind::Hermes];
         s.schema_version = 1;
@@ -897,10 +900,11 @@ mod tests {
                 AgentKind::Claude,
                 AgentKind::OpenClaw,
                 AgentKind::Hermes,
-                AgentKind::Zcode
+                AgentKind::Zcode,
+                AgentKind::WorkBuddy
             ]
         );
-        assert_eq!(s.schema_version, 2);
+        assert_eq!(s.schema_version, 3);
         // 二次 normalize 幂等(不重复 append)。
         s.normalize();
         assert_eq!(
@@ -910,11 +914,50 @@ mod tests {
                 .count(),
             1
         );
-        // v2 配置里用户已手动关掉 Zcode → 不再自动加回。
+        // 当前版本的配置里用户已手动关掉 Zcode / WorkBuddy → 不再自动加回。
         let mut s2 = Settings::default();
         s2.enabled_agents = vec![AgentKind::Claude];
-        s2.schema_version = 2;
+        s2.schema_version = 3;
         s2.normalize();
         assert_eq!(s2.enabled_agents, vec![AgentKind::Claude]);
+    }
+
+    #[test]
+    #[allow(clippy::field_reassign_with_default)]
+    fn workbuddy_migration_appends_for_v2_configs() {
+        // v2 配置(已有 Zcode 开关,用户手动关了它)→ 只补新增的 WorkBuddy,不把 Zcode 加回。
+        let mut s = Settings::default();
+        s.enabled_agents = vec![AgentKind::Claude, AgentKind::OpenClaw, AgentKind::Hermes];
+        s.schema_version = 2;
+        s.normalize();
+        assert_eq!(
+            s.enabled_agents,
+            vec![
+                AgentKind::Claude,
+                AgentKind::OpenClaw,
+                AgentKind::Hermes,
+                AgentKind::WorkBuddy
+            ]
+        );
+        assert_eq!(s.schema_version, 3);
+    }
+
+    #[test]
+    #[allow(clippy::field_reassign_with_default)]
+    fn agent_kinds_roundtrip_through_serde() {
+        // 每个 variant 的 snake_case 名都能往返(新 agent 的配置值写坏会让整个 settings.json 解析失败)。
+        for (kind, name) in [
+            (AgentKind::Claude, "claude"),
+            (AgentKind::CodeBuddy, "code_buddy"),
+            (AgentKind::OpenClaw, "open_claw"),
+            (AgentKind::Hermes, "hermes"),
+            (AgentKind::Zcode, "zcode"),
+            (AgentKind::WorkBuddy, "work_buddy"),
+            (AgentKind::Trae, "trae"),
+        ] {
+            let json = serde_json::to_string(&kind).unwrap();
+            assert_eq!(json, format!("\"{name}\""));
+            assert_eq!(serde_json::from_str::<AgentKind>(&json).unwrap(), kind);
+        }
     }
 }

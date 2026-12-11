@@ -11,6 +11,7 @@ pub mod hermes;
 pub mod openclaw;
 pub mod source;
 pub mod status;
+pub mod workbuddy;
 pub mod zcode;
 
 /// jsonl 尾部读取共用工具(claude/openclaw 复用,内部)。
@@ -173,6 +174,11 @@ impl Monitor {
         }
         if kinds.contains(&AgentKind::Zcode) {
             if let Some(s) = zcode::ZcodeSource::new() {
+                sources.push(Box::new(s));
+            }
+        }
+        if kinds.contains(&AgentKind::WorkBuddy) {
+            if let Some(s) = workbuddy::WorkbuddySource::new() {
                 sources.push(Box::new(s));
             }
         }

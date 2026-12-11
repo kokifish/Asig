@@ -293,7 +293,7 @@ pub fn view_with_tag(view: &Retained<NSView>, tag: i64) -> Option<Retained<NSVie
 
 /// 设右区 documentView 高度 = max(scrollView 可视高, 内容高)。
 ///
-/// 关键修复:doc 高随 pane 内容变(General 436、其余 ≤322)。doc 矮于 clip(≈460)时,NSClipView
+/// 关键修复:doc 高随 pane 内容变(General 500、其余 ≤322)。doc 矮于 clip(≈492)时,NSClipView
 /// 对翻转(documentView isFlipped=YES)短文档的「顶部锚定」会钳制 boundsOrigin.y,且钳制值随 doc
 /// 高而变——接近 clip 高的(General)钳到 −(clip−doc)、矮得多的钳到 safe-area 下限,导致不同 pane
 /// 的内容顶部落在不同屏幕高度(常规页卡片比别的偏高 ~9pt)。让 doc 始终 ≥ clip 可视高即消除该

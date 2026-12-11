@@ -6,7 +6,7 @@
 - Troubleshooting: 通用故障排查与修复经验沉淀在 [FIX.md](./FIX.md)。
 
 Asig = macOS 多 Agent 状态监控灯。菜单栏灯 + 全局置顶动态药丸浮窗。
-监控 Claude Code / OpenClaw / Hermes / Zcode;CodeBuddy 暂不支持、Trae 待支持。
+监控 Claude Code / OpenClaw / Hermes / Zcode / WorkBuddy;CodeBuddy 暂不支持、Trae 待支持。
 
 ## Principals
 
@@ -43,6 +43,7 @@ Asig = macOS 多 Agent 状态监控灯。菜单栏灯 + 全局置顶动态药丸
   - 会话过滤：`ended_at IS NULL`（排除已 cli_close / new_session 等；**正常 /exit 退出写 `end_reason='cli_close'` + ended_at,Asig 即时不显示**）+ 最后消息 30min 内（滤 cli 僵尸——关终端窗口不触发 cli_close、会话永远 OPEN）+ 只 cli/tui（排除 feishu 等远程平台）；label = display_name ‖ title ‖ cwd basename ‖ id
   - **按 cwd 聚合**(学 claude cwd group):同路径多 cli 会话合并 1 行,代表取 `last_msg_at` 最新者,状态取组内最活跃(`most_active`:Error/NeedsDeci > Working > Done)
 - `zcode/` — `ZcodeSource`（子模块：`db` 只读 sqlite 查询 / `tests`）。只读 `~/.zcode/cli/db/db.sqlite`（sqlite，WAL，zcode CLI/桌面版持续写）：`session`（顶层，`parent_id IS NULL` 滤 subagent）+ 每会话尾部 `message`/`part` 信号——尾部 message 带 `error`→Error；尾部 tool part `state.status=pending` 且停留 >10s→NeedsDeci（pending=已排队未执行，yolo 下瞬态，等授权时停留，用时长区分防误报）；尾部 `role=user` / assistant 缺 `time.completed` / `step-finish.reason=tool-calls`→Working；assistant 完成且 `reason=stop`→**Done 立即**（学 hermes）。最后更新 30min 内才显示（会话永久留 db，滤僵尸）；**按 cwd 聚合**（同 hermes，代表/`most_active` 同款）；label = 项目名（cwd basename，非 `.zcode` 内部 workspace 时）‖ zcode 自动题名 ‖ id 前 8 位。老配置迁移：`schema_version` v1→v2 自动补 Zcode 进 `enabled_agents`
+- `workbuddy/` — `WorkbuddySource`（子模块：`db` 只读 sqlite 查询 / `host` 宿主注册表探测 / `tests`）。只读 `~/.workbuddy/workbuddy.db`（sqlite，WAL，WorkBuddy daemon 持续写）的 `sessions` 表（本机 `transport='local'` + 未删除 + 未归档）：`status` 是 WorkBuddy 自身任务状态机（app 内 `main/task-status.js` 的 `deriveTaskStatus`）在每次迁移时落盘的值，非 UI 推断 —— `working`/`planning`→Working；`pending`（等输入 / 等授权 / 回答提问，类型不落盘）→**NeedsDeci**；`failed`/`error`→Error；其余（`completed`/`active`/`terminated`/未知）→Done。**宿主存活**：`sessions/<pid>.json` 注册表（CLI 宿主启动即写、正常退出即删）里没有存活进程 → 空 discover（该 kind Offline，与 Hermes/OpenClaw 一致）；pid 会被复用，宿主启动时刻取内核值（`sys::proc_start_ms`），注册文件带 `startedAt` 时再校验身份（缺字段 / 坏 JSON 放行以兼容版本变化）。**时间窗口**（与 zcode「最后更新 30min 内才显示」的差异，2026-12-10 实测）：进行中（`working`/`planning`/`pending`）不设 30min 窗口 —— WorkBuddy 只在状态迁移时写 `updated_at`，长任务连跑 55min 该列纹丝不动，按窗口滤会把在跑的任务误判成完成；但进行中只认当前宿主 —— WorkBuddy 重启时只在内存里降级遗留行、不改写 DB，故最后活动早于宿主启动的进行中行是崩溃 / 强退的残留，按 Done；其余状态按最后更新 30min 窗口显示。**按 cwd 聚合**（同 zcode）；label = 项目名（cwd basename），cwd 是时间戳占位目录（`YYYY-MM-DD-HH-MM-SS` / `YYYY_MM_DD_HH-MM-SS`，WorkBuddy 给未开文件夹的会话自动建）时改用会话标题（自定义标题 > 自动题名 > id 前 8 位）。DB 不存消息正文，start / done 事件内容取会话标题。老配置迁移：`schema_version` v2→v3 自动补 WorkBuddy 进 `enabled_agents`（v1 连带补 Zcode）
 - `aggregate.rs` — `global_status()`：N 个会话压成最高优先级的全局灯态
 - `status.rs` — `AgentStatus` + `Color` + `LightAnim` + sticky 状态机 `transition()` + `AgentStatus::light()`（默认灯效的单一事实源）
 - `config.rs` — `Settings` / `StyleKey` / `StateStyle` / `LightPosition`：可配置灯效 + 浮窗位置，serde 持久化（`load`/`save` 失败可见不静默：无文件静默默认、IO 错提示、JSON 损坏备份成 `settings.json.bad`，均回退默认绝不 panic）
@@ -51,7 +52,7 @@ Asig = macOS 多 Agent 状态监控灯。菜单栏灯 + 全局置顶动态药丸
 **UI 壳 `crates/app`（objc2/AppKit，纯 Rust，无 WebView）：**
 
 - `main.rs` — 入口：加载设置 → 建浮窗 → 建 `AppDelegate` → 状态栏 + tick 定时器
-- `cli.rs` — CLI 子命令（`probe-openclaw`/`probe-claude`/`probe-hermes`/`probe-zcode`：打印各 agent 诊断 + status，判定走 `core::<source>::probe` 单一事实源；`probe-claude` 按 cwd 组输出成员级 pid/kind/field/age/signal/classify/PRIMARY|bg|skip）
+- `cli.rs` — CLI 子命令（`probe-openclaw`/`probe-claude`/`probe-hermes`/`probe-zcode`/`probe-workbuddy`：打印各 agent 诊断 + status，判定走 `core::<source>::probe` 单一事实源；`probe-claude` 按 cwd 组输出成员级 pid/kind/field/age/signal/classify/PRIMARY|bg|skip）
 - `app_delegate.rs` — `AppDelegate`（`define_class!`）：tick 轮询 / popover 与 settings 生命周期、点击穿透、样式改动落盘的枢纽（渲染分发 + 浮窗位置记忆拆到 `render.rs`；`persist_light_pos` 改字段与落盘拆两个独立 borrow scope，避免 RefCell 重入 panic）
 - `render.rs` — AppDelegate 的渲染 + 轮询取数 helper（从 app_delegate 外移：`render`/`render_anim`/`snap`/`maybe_notify`/`settings_changed`/`preview_tick`/`persist_light_pos`；define_class! 宏内 method 转发调用）
 - `tray.rs` — 菜单栏 Signal Icon（`NSStatusItem` + 自绘彩色圆点按钮；点击弹 Drop-down）+ tick 定时器
@@ -96,7 +97,7 @@ Performance budget: 运行内存 < 60MB，CPU 平均 < 1%
 
 跑法：`watch -n2 ./scripts/probe-openclaw.sh`，另开终端触发 openclaw 任务，对照 Asig 浮窗/面板。openclaw 升级后先跑此脚本回归（字段/表若变了，会先于 Asig 暴露不一致）。
 
-**Claude/Hermes/Zcode 实测**：`agent-light probe-claude` / `probe-hermes` / `probe-zcode`（判定走各 source 的 `probe`，单一事实源）。`probe-claude` 按 cwd 组输出成员级诊断，直观验证多 interactive 聚合（primary 取最新 activity、其他 interactive `skip` 不污染组）；`probe-hermes` 每 session 一行（role/finish/age/active_agents/err）；`probe-zcode` 每 session 一行（role/done/tail/pend/age/err）。判定改动后跑此回归。
+**Claude/Hermes/Zcode/WorkBuddy 实测**：`agent-light probe-claude` / `probe-hermes` / `probe-zcode` / `probe-workbuddy`（判定走各 source 的 `probe`，单一事实源）。`probe-claude` 按 cwd 组输出成员级诊断，直观验证多 interactive 聚合（primary 取最新 activity、其他 interactive `skip` 不污染组）；`probe-hermes` 每 session 一行（role/finish/age/active_agents/err）；`probe-zcode` 每 session 一行（role/done/tail/pend/age/err）；`probe-workbuddy` 先打印宿主启动时长（宿主未运行时只提示原因、不列会话），再每 session 一行（raw/act/stale/label/标题）。判定改动后跑此回归。
 
 ## Claude 状态判定
 
@@ -205,7 +206,7 @@ Performance budget: 运行内存 < 60MB，CPU 平均 < 1%
 - Def: 点击 Drop-down Panel 的设置按钮后的用于配置显示效果的面板
 - Activation: Asig 是 accessory 菜单栏 app（`Info.plist` 的 `LSUIElement=true`，不占 Dock / 不在 Cmd+Tab 切换器）。**设置窗打开期间临时 `setActivationPolicy(.regular)`** —— 出现在 Dock + Cmd+Tab + 主菜单栏，可正常窗口切换；**关闭时（`windowWillClose:`）切回 `.accessory`** 退回纯菜单栏。AppDelegate 仅被设为设置窗的 window delegate，故 `windowWillClose:` 只由设置窗触发，无需判断 object。首次切 regular 时建最小主菜单（`menu.rs`：App 菜单留空由系统补 Quit ⌘Q + File 菜单 Close ⌘W → `performClose:`），让无主菜单的 accessory app 在 regular 期间也有关窗 / 退出快捷键。
 - Position: 默认在屏幕中央，可以拖动；**可调整大小**。
-  - **尺寸**：minSize = 默认 750×460；侧栏固定宽随高、右区 `NSScrollView` 随窗宽自适应。750 宽配合「点击穿透」label 去掉「则」字收窄 label 列（label_col_width 从 ~160 降到 ~139），让 General pane 的「监控的 Agent」3 chip 与「状态通知」5 chip 默认单行不换行，Group-2 card 只 7 行 content_h≈436 < 460，首屏完整不被窗口底截断。
+  - **尺寸**：minSize = 默认 750×492；侧栏固定宽随高、右区 `NSScrollView` 随窗宽自适应。750 宽配合压缩 label 列（label_col_width ~147）让「状态通知」5 chip 默认单行。加 WorkBuddy 后「监控的 Agent」5 chip 总宽 ~456pt > 控件区 ~367pt，中文下换成 2 行 → Group-2 card 9 行 content_h≈500；窗高由 460 加高到 492（H 一个常量），卡片底边 478 < 492 首屏完整（英文原本就换行）。
   - **右区滚动 + 顶部锚定**：右区是 `NSScrollView`（documentView = `FlippedView` 顶锚 + 透明 ClipView 承玻璃），各 pane 内容超高自动出竖滚动条；缩放窗口时 pane 顶部固定不漂移，documentView 高 = max(clip 可视高, pane content_h)（切 tab / 窗口缩放时设 + 滚顶，见 `set_doc_height`）。取 max 而非纯 content_h —— doc 矮于 clip 时 NSClipView 对翻转短文档（`FlippedView`）的顶部锚定会随 doc 高漂移（常规页内容曾比别的偏高 ~9pt）；doc 始终 ≥ clip 则各 pane 顶部锚定一致（短内容下方留白融于玻璃）。
   - **紧凑编排**：W=750 / SIDEBAR_W=160 / CONTENT_PAD_X=22；label 列宽 `label_col_width`（sizeToFit 测最宽文字，排除 reset 按钮），非固定值。
 - Navigation: 左侧栏（顶部 tab 列表 + 底部图标行）+ 右侧 pane 切换。点 tab / 「关于」图标切换右侧 pane。
@@ -243,7 +244,7 @@ Performance budget: 运行内存 < 60MB，CPU 平均 < 1%
   - Light size/悬浮灯大小: 左右方向的调整拉杆，右侧显示 `xx px`。范围20-80px，默认60px
   - Click-through/点击穿透(取消可拖动): 开关。默认开。运行时态,不持久化(每次启动回 true)
   - Agent poll interval/Agent状态轮询间隔: 单选栏，1/2/3/5/10/15 秒。默认3秒
-  - Agent to monitor/监控的 Agent: 多选块(Claude Code / OpenClaw / Hermes / Zcode 横排圆角块,选中=强调色边框+浅底,点击 toggle;选中=监控该 Agent,未选=不监控)。默认全选；允许全不选(=不监控任何 agent)；数据结构 `enabled_agents: Vec<AgentKind>`
+  - Agent to monitor/监控的 Agent: 多选块(Claude Code / OpenClaw / Hermes / Zcode / WorkBuddy 横排圆角块,选中=强调色边框+浅底,点击 toggle;选中=监控该 Agent,未选=不监控)。默认全选；允许全不选(=不监控任何 agent)；数据结构 `enabled_agents: Vec<AgentKind>`
   - Status notifications/状态通知: 多选块(已完成/运行中/待决策/错误/异常 横排圆角块,选中=转入该状态时弹 macOS 系统通知,点击 toggle)。默认 待决策+错误;数据结构 `notify_on: Vec<AgentStatus>`
   - Hide in fullscreen/全屏自动隐藏: 开关。默认开。开启时浮窗 collectionBehavior=Managed(不进全屏 Space:全屏自动消失 + 不打断菜单栏);关闭时=CanJoinAllSpaces(跨 Space 显示,含全屏);数据结构 `hide_in_fullscreen: bool`
   - Launch at login/开机自启动: 开关。默认关。on → 写 `~/Library/LaunchAgents/com.kokifish.asig.plist`(launchd 登录时 `open` app;零成本,不需签名);off → 删 plist

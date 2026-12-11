@@ -14,11 +14,11 @@ use objc2_core_foundation::CGFloat;
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
 // ===== 窗口 / 内容区几何 =====
-// 窗口宽度。W=750 配合「点击穿透」label 去掉"则"字(取消可拖动)收窄 label 列(label_col_width
-// 从 ~160 降到 ~139),让 General pane「监控的 Agent」(3 chip)与「状态通知」(5 chip)默认
-// 单行不换行 → Group-2 card 7 行(content_h≈436 < H=460),首屏完整不被窗口底截断。
+// 窗口宽度。W=750 + 压缩 label 列(label_col_width ~147)让「状态通知」5 chip 默认单行;
+// 第 5 个 Agent chip(WorkBuddy)总宽 ~456pt > 控件区 ~367pt,中文下 Agent 行换成 2 行 →
+// Group-2 9 行 content_h≈500;H=492 让整张卡片(底边 478)首屏完整,英文原本就换行。
 pub(crate) const W: CGFloat = 750.0;
-pub(crate) const H: CGFloat = 460.0;
+pub(crate) const H: CGFloat = 492.0;
 pub(crate) const SIDEBAR_W: CGFloat = 160.0;
 pub const CONTENT_W: CGFloat = W - SIDEBAR_W;
 pub(crate) const CONTENT_PAD_X: CGFloat = 22.0;
@@ -67,11 +67,11 @@ pub const COLOR_ORDER: [Color; 13] = [
 pub const POLL_PRESETS_MS: [u32; 6] = [1000, 2000, 3000, 5000, 10000, 15000];
 
 // ===== 控件 tag 编码 =====
-/// General pane「监控的 Agent」多选 chip 的 tag 基数(+0..3 = Claude/OpenClaw/Hermes/Zcode)。
+/// General pane「监控的 Agent」多选 chip 的 tag 基数(+0..4 = Claude/OpenClaw/Hermes/Zcode/WorkBuddy)。
 /// 避让 LANG 50x / SIZE_LABEL 503 / THEME 600。
 pub const AGENT_OFF: i64 = 700;
 /// Agent chip 顺序;引用 core 的 `AgentKind::IMPLEMENTED` 单一事实源(= 默认启用列表)。
-pub const AGENT_KIND_ORDER: [AgentKind; 4] = AgentKind::IMPLEMENTED;
+pub const AGENT_KIND_ORDER: [AgentKind; 5] = AgentKind::IMPLEMENTED;
 
 /// General pane「状态通知」多选 chip 的 tag 基数(+0..4 = 5 个 AgentStatus)。
 /// 避让 AGENT_OFF 700 / THEME 600。

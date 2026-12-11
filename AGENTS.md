@@ -20,12 +20,14 @@ Asig = macOS 多 Agent 状态监控灯(菜单栏灯 + 全局置顶浮窗 + 弹�
 - `msg_send!` 统管对象/基本类型返回(`msg_send_id!` 已废弃);多参数选择子参数间用**逗号**(`addAnimation:x, forKey:y`)。
 - 0.6 起 `CGFloat`/CG 类型搬到 `objc2-core-foundation`;`NSRect`/`NSPoint`/`NSSize` 在 `objc2-foundation`(NSGeometry feature)。框架自带方法(`NSBezierPath::...`/`path.fill()`)多**安全**,别再套 `unsafe {}`(clippy 报 `unused_unsafe`)。
 - 纯 `NSView` 只有 `tag()`/`viewWithTag:`,没 `setTag:`(打 tag 会 debug panic);`NSControl` 子类(`NSSlider`/`NSTextField`/`NSPopUpButton`/`NSButton`)才有。纯 `NSView`(如设置窗 pane)按 `Vec` 索引切、别打 tag。
-- 各 agent 状态判定(NeedsDeci/Working/Done 等)见 DEV.md「Code Map」各 source 条目(claude.rs / openclaw / hermes / zcode),统一走内核 sticky `transition`。
+- 各 agent 状态判定(NeedsDeci/Working/Done 等)见 DEV.md「Code Map」各 source 条目(claude.rs / openclaw / hermes / zcode / workbuddy),统一走内核 sticky `transition`。
 
 ## 陷阱方向(遇到这类问题往哪想)
 
 - **accessory app 的窗口/菜单**:涉及可切换窗口 / 标准快捷键(⌘W/⌘Q)→ 先想 activation policy(`.regular` 才进 Cmd+Tab/Dock)+ 主菜单(快捷键靠菜单项提供)。运行时 accessory↔regular 切换的 Cmd+Tab 排序末尾是 WindowServer MRU,无 API 可控(非 bug)。
 - **pid 探测权限**:`kill(pid,0)` 对系统/非同用户进程(launchd pid 1)返回 EPERM → 误判不活。gateway pid 探测用同用户活进程;测试构造 pid 别用 1。
+- **pid 复用**:繁忙机器 pid 一天就绕回一圈,强杀后残留的 `<pid>.json` 会被同 pid 的无关进程冒充 → 要确认进程身份时取内核启动时刻(`sys::proc_start_ms`),别只看 `pid_alive`。
+- **WorkBuddy 的时间戳**:`sessions.updated_at` 只在状态迁移时写(长任务连跑 1h 纹丝不动)→ 进行中状态不能套 30min 窗口;宿主重启只在内存里降级遗留行、不改写 DB → 最后活动早于宿主启动的在途行是残留。
 - **合成操作打不到的目标**:菜单栏 `NSStatusItem` 点击、accessory 窗口关闭(⌘W/AX)—— 合成点击/keystroke 打不到 → 靠逻辑论证(delegate 链路 + 对称 API)+ 真人验证,别指望脚本复现。
 - **layer-backed NSView 的 `anchorPoint`/`position` 由 AppKit 托管**,运行时改会被重置 → 绕中心缩放改用 `CATransform3D`(别动 anchorPoint)。
 - **运行时对已显示窗口发 `setFrame:` 等结构体消息**可能触发 KVO 崩 → 改浮窗位置走持久化 `light_pos`。
@@ -42,6 +44,7 @@ Asig = macOS 多 Agent 状态监控灯(菜单栏灯 + 全局置顶浮窗 + 弹�
 - `ASIG_PREVIEW=1`:跳过轮询,循环展示各状态默认灯效(便于动画截图)。
 - `ASIG_HERMES_ROOT=<dir>`:HermesSource 指向测试用 hermes 目录(构造小 `state.db` + `gateway_state.json` 做端到端三态验证,见 `hermes/tests.rs` 的 `#[ignore] probe_env`)。
 - `ASIG_ZCODE_ROOT=<dir>`:ZcodeSource 指向测试用 `.zcode` 根目录(`<root>/cli/db/db.sqlite`,常配 db 快照回放验证状态判定)。
+- `ASIG_WORKBUDDY_ROOT=<dir>`:WorkbuddySource 指向测试用 `.workbuddy` 根目录(`<root>/workbuddy.db` + `<root>/sessions/<pid>.json` 宿主注册表);配 `HOME=<临时目录>` 跑隔离实例可做到只监控 WorkBuddy、不写真实配置。
 - 用法:`ASIG_SETTINGS=1 ./build/Asig.app/Contents/MacOS/agent-light`(`open` 不透传 env)。
 
 ## 供应链检查(cargo-deny)

@@ -7,6 +7,7 @@
 use agent_light_core::claude;
 use agent_light_core::hermes;
 use agent_light_core::openclaw::{self, AgentProbe, OpenClawSource};
+use agent_light_core::workbuddy::{self, WorkbuddySource};
 use agent_light_core::zcode;
 
 /// 打印 db 路径 + 每 agent 诊断行(一行一个,便于 watch / jq / CI 断言)。
@@ -145,6 +146,48 @@ pub fn probe_zcode() {
             format!("{}s", p.last_msg_age_s),
             if p.error_flag { "Y" } else { "-" },
             p.label,
+        );
+    }
+}
+
+/// 打印 WorkBuddy:宿主存活一行 + 每 session 一行(status + sid/原始状态/距上次迁移/是否残留 + label)。
+pub fn probe_workbuddy() {
+    let Some(src) = WorkbuddySource::new() else {
+        eprintln!("(~/.workbuddy 不存在)");
+        return;
+    };
+    // 宿主没在运行时整 source 为空 —— 先把原因说清,免得「0 会话」被误读成没有会话。
+    match src.host_started_at() {
+        Some(started) => {
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            eprintln!("host: 启动于 {}s 前", now_ms.saturating_sub(started) / 1000);
+        }
+        None => {
+            eprintln!("(WorkBuddy 未运行:~/.workbuddy/sessions 里没有存活的宿主进程)");
+            return;
+        }
+    }
+    let probes = workbuddy::probe();
+    eprintln!("workbuddy: {} 会话", probes.len());
+    for p in &probes {
+        let sid: String = p.session_id.chars().take(8).collect();
+        // 标题只在它与 label 不同时另显(有项目的会话 label 是项目名,标题补充「是哪个任务」)。
+        let title = match p.title.as_deref() {
+            Some(t) if t != p.label => format!(" · {t}"),
+            _ => String::new(),
+        };
+        println!(
+            "{:<9} sid={:<8} raw={:<9} act={:<7} stale={} {}{}",
+            format!("{:?}", p.status),
+            sid,
+            p.raw_status,
+            format!("{}s", p.activity_age_s),
+            if p.stale { "Y" } else { "-" },
+            p.label,
+            title,
         );
     }
 }

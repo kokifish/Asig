@@ -4,12 +4,12 @@
 [![CodeQL](https://github.com/kokifish/Asig/actions/workflows/codeql.yml/badge.svg)](https://github.com/kokifish/Asig/security/code-scanning)
 [![Release](https://img.shields.io/github/v/release/kokifish/Asig)](https://github.com/kokifish/Asig/releases/latest)
 
-macOS 上的多 Agent 状态监控灯。把 Claude Code / OpenClaw / Hermes / Zcode 的实时状态,变成屏幕上一眼就懂的灯。
+macOS 上的多 Agent 状态监控灯。把 Claude Code / OpenClaw / Hermes / Zcode / WorkBuddy 的实时状态,变成屏幕上一眼就懂的灯。
 
 **三种形态**:菜单栏状态灯 + 全局置顶的动态药丸浮窗 + 点灯弹出详情(各 agent 会话列表 + 最近开始/完成事件)/设置面板。
 **目标**:切到别的窗口干活,瞄一眼就知道 —— 在跑 / 完成了 / 要你决策 / 出错了。
 
-> 当前为早期版本(Phase 1–2)。Claude Code / OpenClaw / Hermes / Zcode 已支持;CodeBuddy / Trae 暂不支持。
+> 当前为早期版本(Phase 1–2)。Claude Code / OpenClaw / Hermes / Zcode / WorkBuddy 已支持;CodeBuddy / Trae 暂不支持。
 
 ______________________________________________________________________
 
@@ -85,7 +85,10 @@ curl -fsSL https://raw.githubusercontent.com/kokifish/Asig/main/scripts/install.
 | OpenClaw    | ✅          | `~/.openclaw/state/openclaw.sqlite`(按 agent 聚合 task/flow/subagent runs)                                                                         |
 | Hermes      | ✅          | `~/.hermes/state.db`(cli/tui 会话 messages 尾部 `tool_calls`/`stop` 信号)+ `gateway_state.json`(gateway 存活 / `active_agents`)                    |
 | Zcode       | ✅          | `~/.zcode/cli/db/db.sqlite`(尾部 message `role`/`completed`/`error` + part `step-finish.reason`/`tool.state.status`;pending 停留 >10s → 🟠 等授权) |
+| WorkBuddy   | ✅          | `~/.workbuddy/workbuddy.db`(`sessions.status`:working / planning → 🟡,pending → 🟠,failed / error → 🔴)+ `sessions/<pid>.json`(宿主存活)           |
 | Trae        | ⏳ 暂未     | (闭源,需 Accessibility,见 DEV.md)                                                                                                                  |
+
+WorkBuddy 与 Zcode 同粒度:同一项目目录下的多个会话聚合成一行,显示项目名;未打开文件夹的会话显示会话标题。
 
 ## 隐私
 
@@ -97,6 +100,7 @@ curl -fsSL https://raw.githubusercontent.com/kokifish/Asig/main/scripts/install.
 - 不想展示悬浮灯时,可在 **Drop-down 的「悬浮灯」** 取消勾选(默认勾选;取消后仅保留菜单栏灯,重启后仍记住选择)。
 - 🟣(异常 / 不可观测):所有会话都消失时自然出现;另外 **Asig 见过的 Claude 进程若崩溃/被杀**(残留 session 文件)也会标 🟣。🟠(需决策)Claude Code 已支持:`status=waiting` 或 `busy`+transcript 尾部 `end_turn`→🟠(`tool_use`/`user`→🟡),无需 hook;🔴(报错)Claude Code 状态文件不提供,仍需 hook 精准触发(详见 DEV.md)。
 - OpenClaw:`flow_runs.status='blocked'` → 🟠 待决策(可能含投递卡住等非「等用户输入」情形,准度待 trajectory 解析补强)。
+- WorkBuddy:🟠 来自 WorkBuddy 自己记录的会话状态 `pending`(等输入 / 等授权 / 回答提问,不细分);WorkBuddy 未运行时不显示任何会话。事件列表的内容是会话标题(WorkBuddy 的消息正文不在状态库里),在跑很久的任务也不会因超时被判成完成。
 - 设置面板(菜单栏灯 → 设置…):浮窗外观(大小/颜色/动画/速度)、轮询间隔、主题、完成通知、开机自启动等均可配;界面随系统无障碍开关自适应。改动即时生效并持久化到 `~/Library/Application Support/Asig/settings.json`。
 
 更多信息与灯效精确参数(色值 / 周期 / 窗口时长默认值)见 [DEV.md](./DEV.md)。
